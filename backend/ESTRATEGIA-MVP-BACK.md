@@ -45,7 +45,7 @@ Se recomienda trabajar sobre una rama integradora `feature/mvp-backend` (o sub-r
 | **Double-Entry Ledger + Value Object** | `Dinero` (`BigDecimal` `HALF_EVEN`), `TransaccionContable` (Σ=0) | Integridad financiera exacta e idempotencia (ADR-04, CC-02) |
 | **Observer / Domain Events** | `EventoDominio` (`sealed`), `IDomainEventPublisher` | Cero ciclos entre módulos y trazabilidad en `GameJournal` (ADR-05) |
 | **Command / Optimistic Locking** | `ITableCommands` + `versionTurno` en `EstadoMesa` | Control de connascence de tiempo y doble clic (CC-04) |
-| **Global Exception Handler** | `GlobalExceptionHandler` (`@RestControllerAdvice` + RFC 7807) | Mensajes en español accionables sin fugas internas (CC-07, H3) |
+| **Global Exception Handler** | `GlobalExceptionHandler` (`@RestControllerAdvice` + RFC 7807) | Mensajes en español accionables sin fugas internas (CC-07, RD-19) |
 
 ---
 

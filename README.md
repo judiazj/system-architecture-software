@@ -46,6 +46,14 @@ La solución implementa un **estilo híbrido: Monolito Modular particionado por 
 ├── .env.example                             # Variables de entorno base para Docker Compose
 ├── docker-compose.yml                       # Servicios: postgres (16.4), valkey (8) y api (Spring Boot)
 ├── README.md
+├── docs/
+│   ├── adrs/                                # ADR-01 a ADR-11 en estado Accepted (formato Nygard)
+│   ├── checklists/                          # Code-completion, Unit & Functional Testing y Software Release
+│   ├── entregable-3/                        # Informe consolidado final (Word y PDF)
+│   └── validacion/                          # 12 capturas reales del MVP, Swagger UI y CI/CD en verde
+├── img/                                     # Diagramas UML renderizados (PNG 220 ppp y SVG)
+├── modelos/
+│   └── uml/                                 # Fuentes PlantUML (despliegue, secuencia, clases y quanta 100k)
 ├── backend/
 │   ├── Dockerfile                           # Build multimódulo Maven + empaquetado de plugins/*.jar
 │   ├── ESTRATEGIA-MVP-BACK.md               # Estrategia de commits, patrones SOLID y Swagger

@@ -1,0 +1,17 @@
+# Perfil de desarrollo local: ejecuta el backend y Swagger UI sin PostgreSQL ni Keycloak externos.
+spring:
+  datasource:
+    url: jdbc:h2:mem:cartas;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: none
+  flyway:
+    enabled: false
+
+cartas:
+  reglas:
+    directorio-plugins: ${CARTAS_PLUGINS_DIR:${cartas.plugins.dir:plugins}}
+    validar-sha256: false

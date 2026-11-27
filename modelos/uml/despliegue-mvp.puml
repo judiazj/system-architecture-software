@@ -1,0 +1,104 @@
+@startuml despliegue-mvp
+' Entregable 3 · sección 1.1 · Diagrama UML de despliegue del MVP y topología objetivo en nube.
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam nodesep 30
+skinparam ranksep 55
+skinparam ArrowColor #333333
+skinparam ArrowFontSize 11
+skinparam node {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+}
+skinparam node<<produccion>> {
+  BackgroundColor #F7F7F7
+  BorderColor #888888
+  BorderStyle dashed
+}
+skinparam artifact {
+  BackgroundColor #F3F6FB
+  BorderColor #1F3864
+}
+skinparam database {
+  BackgroundColor #F3F6FB
+  BorderColor #1F3864
+}
+skinparam frame {
+  BackgroundColor #FCFCFC
+  BorderColor #777777
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #777777
+  FontSize 11
+}
+
+title Despliegue del MVP (Docker Compose + Next.js) y nodos proyectados de producción en nube
+
+node "Dispositivo cliente (PC o móvil)" <<device>> as DEV {
+  node "Navegador web" <<executionEnvironment>> as NAV {
+    artifact "cartas-web (bundle JS)\nNext.js 16 + Ant Design 6\ncliente REST + STOMP 1.2" as BUNDLE
+  }
+}
+
+frame "Entorno operativo del MVP (docker-compose.yml + frontend local) · escalable a Kubernetes + Helm" as NUBE {
+
+  node "Ingress NGINX" <<produccion>> as ING {
+    artifact "ingress.yaml\nterminación TLS · afinidad por mesa" as INGA
+  }
+
+  node "Servidor web" <<node>> as WEBN {
+    node "Node.js 24" <<executionEnvironment>> as NODEJS {
+      artifact "cartas-web\n(Next.js 16 App Router)" as WEBIMG
+    }
+  }
+
+  node "Servidor de aplicaciones / API (contenedor api)" <<node>> as APIN {
+    node "JVM 21 (hilos virtuales)" <<executionEnvironment>> as JVM {
+      artifact "plataforma-cartas.jar\nSpring Boot 4 + Spring Modulith 2\nOpenAPI 3 / Swagger UI (/swagger-ui.html)" as JAR
+      artifact "plugins/reglas-plugin-clasica.jar\nplugins/reglas-plugin-apuntado.jar\n(ADR-11 · URLClassLoader + SHA-256)" as PLG
+    }
+  }
+
+  node "Servidor de base de datos (contenedor postgres)" <<node>> as DBN {
+    database "PostgreSQL 16.4" as PG {
+      artifact "esquemas mesa · juego · puntuacion\nbilletera · auditoria (Flyway V1–V4)" as ESQ
+    }
+    database "PostgreSQL 16\n(réplica síncrona · prod)" as PGR
+  }
+
+  node "Servidor de estado caliente (contenedor valkey)" <<node>> as VKN {
+    database "Valkey 8" as VK {
+      artifact "leases de dueño · instantáneas\nde mesa · Pub/Sub" as VKA
+    }
+  }
+
+  node "Servidor de identidad" <<produccion>> as KCN {
+    node "Keycloak" <<executionEnvironment>> as KC {
+      artifact "realm cartas (OIDC / JWKS)" as REALM
+    }
+  }
+
+  node "Observabilidad" <<produccion>> as OBSN {
+    artifact "OpenTelemetry Collector\nPrometheus · Grafana · Loki" as OBS
+  }
+}
+
+BUNDLE -down-> WEBIMG : HTTP :3000 (MVP local)\nHTTPS :443 vía Ingress (prod)
+BUNDLE -down-> JAR : HTTP REST /api/v1/* :8080\nWS /ws (STOMP 1.2)
+INGA ..> WEBIMG : HTTP :3000
+INGA ..> JAR : HTTP / WS :8080
+JAR .right.> PLG : ServiceLoader\n(SPI ProveedorRegla v1)
+JAR -down-> ESQ : JDBC · TCP :5432\nFlyway V1–V4 · ACID
+ESQ .right.> PGR : replicación\nsíncrona (prod)
+JAR -down-> VKA : RESP · TCP :6379
+JAR .down.> REALM : HTTPS · JWKS (prod)
+JAR .down.> OBS : OTLP · gRPC :4317 (prod)
+
+legend bottom
+  Borde sólido: servicios activos en el MVP ejecutable (docker-compose.yml + frontend).
+  Borde discontinuo «producción»: nodos proyectados para despliegue en nube (Kubernetes + Helm).
+endlegend
+@enduml

@@ -1,0 +1,164 @@
+@startuml clases-impl-billetera-puntuacion
+' Entregable 3 · sección 1.3 · Clases de implementación de los módulos Billetera y Puntuación.
+' Firmas 100 % fieles al código final del MVP (derivas D8 y D11 resueltas con puertos DIP).
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam nodesep 18
+skinparam ranksep 34
+skinparam ArrowColor #333333
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+}
+skinparam package {
+  BackgroundColor #FCFCFC
+  BorderColor #777777
+}
+hide empty members
+set separator none
+left to right direction
+
+title Clases de implementación · módulos Billetera (doble partida, DIP) y Puntuación (Apuntado 51/101)
+
+package "puntuacion" {
+  interface IRoundScoring <<api>> {
+    + puntuar(UUID, int, String, ParametrosRegla, CierreRonda) : Map<Integer, Integer>
+  }
+  interface IStanding <<api>> {
+    + inicializarVidas(UUID, Set<Integer>) : void
+    + eliminados(Map<Integer, Integer>, int) : Set<Integer>
+    + peorPuntajeVivo(Map<Integer, Integer>, int) : int
+    + clasificacion(UUID, int) : List<VidaClasificacionVista>
+  }
+  interface IRebuy <<api>> {
+    + recomprar(UUID, int, UUID, BigDecimal, int, int) : ResultadoRecompra
+  }
+  class Vida <<record · dominio>> {
+    + posicion : int
+    + numeroVida : int {1..3}
+    + puntajeInicial : int
+    + acumulado : int
+    + sumarPuntos(int, int, int) : Vida
+  }
+  interface RepositorioVidas <<dominio>>
+  class RepositorioVidasEnMemoria <<infra>>
+  class RoundScoring {
+    - reglas : IGameRuleResolver
+    - vidas : RepositorioVidas
+    - eventos : IDomainEventPublisher
+  }
+  class TournamentStanding {
+    - vidas : RepositorioVidas
+  }
+  class Rebuy {
+    - vidas : RepositorioVidas
+    - standing : IStanding
+    - fondos : IFundsHold
+    - eventos : IDomainEventPublisher
+  }
+}
+
+package "billetera" {
+  interface IRoundSettlement <<api>> {
+    + liquidarRonda(SolicitudLiquidacion) : boolean
+  }
+  interface IFundsHold <<api>> {
+    + congelarGarantia / congelarRecompra / liberarGarantia / saldoGarantia
+  }
+  interface IConsultaSaldo <<api>> {
+    + saldoDe(UUID) : SaldoVista
+    + acreditarSaldoFicticio(UUID, BigDecimal, String) : boolean
+  }
+  interface IPotPayout <<api>> {
+    + pagarBolsa(UUID, UUID) : ResultadoPagoBolsa
+  }
+  interface ITopUp <<api>> {
+    + recargarEnMesa(UUID, int, UUID, BigDecimal) : boolean
+    + recargasUsadas(UUID, UUID) : int
+  }
+  interface ILedger <<dominio · DIP>>
+  interface ISettlementCalculator <<dominio · DIP>>
+  interface ISolvency <<dominio · DIP>>
+  interface RepositorioLedger <<dominio · puerto>>
+
+  class RoundSettlementOrchestrator {
+    - calculadora : ISettlementCalculator
+    - ledger : ILedger
+    - solvencia : ISolvency
+    - eventos : IDomainEventPublisher
+    + liquidarRonda(SolicitudLiquidacion) : boolean
+  }
+  class WalletLedger
+  class ConsultaSaldo
+  class FundsHold
+  class PotPayout {
+    + {static} PORCENTAJE_RAKE : int = 5
+  }
+  class ExpressTopUp {
+    + {static} MAX_RECARGAS_POR_PARTIDA : int = 2
+  }
+  class ConditionSettlement {
+    + calcular(Map<Integer, Integer>, Dinero) : List<Transferencia>
+  }
+  class SolvencyGuard {
+    + {static} TOKENS_MAXIMOS_POR_RONDA : int = 20
+    + esSolvente(Dinero, Dinero) : boolean
+  }
+  class Dinero <<record>> {
+    + monto : BigDecimal {escala 2, HALF_EVEN}
+    + sumar / restar / por / porcentaje / negar
+  }
+  class TransaccionContable <<record>> {
+    + claveIdempotencia : String
+    + tipo : String
+    + lineas : List<LineaContable> {Σ = 0}
+  }
+  class LineaContable <<record>> {
+    + cuenta : String
+    + monto : Dinero
+  }
+  class RepositorioLedgerEnMemoria <<infra>>
+}
+
+interface "IGameRuleResolver\n(reglas-api)" as IGR
+
+RoundScoring ..|> IRoundScoring
+RoundScoring --> IGR
+RoundScoring --> RepositorioVidas
+TournamentStanding ..|> IStanding
+TournamentStanding --> RepositorioVidas
+Rebuy ..|> IRebuy
+Rebuy --> IStanding
+Rebuy --> IFundsHold
+Rebuy --> RepositorioVidas
+RepositorioVidasEnMemoria ..|> RepositorioVidas
+RepositorioVidas ..> Vida
+
+RoundSettlementOrchestrator ..|> IRoundSettlement
+RoundSettlementOrchestrator --> ISettlementCalculator
+RoundSettlementOrchestrator --> ILedger
+RoundSettlementOrchestrator --> ISolvency
+ConditionSettlement ..|> ISettlementCalculator
+SolvencyGuard ..|> ISolvency
+WalletLedger ..|> ILedger
+WalletLedger --> RepositorioLedger
+ConsultaSaldo ..|> IConsultaSaldo
+ConsultaSaldo --> ILedger
+FundsHold ..|> IFundsHold
+FundsHold --> ILedger
+PotPayout ..|> IPotPayout
+PotPayout --> ILedger
+ExpressTopUp ..|> ITopUp
+ExpressTopUp --> ILedger
+RepositorioLedgerEnMemoria ..|> RepositorioLedger
+TransaccionContable *-- "2..*" LineaContable
+LineaContable --> Dinero
+
+legend bottom
+  100 % implementado y verificado. Deriva D8 resuelta (ConsultaSaldo lee el libro de doble partida) y
+  deriva D11 resuelta (RoundSettlementOrchestrator depende de ILedger, ISettlementCalculator e ISolvency).
+endlegend
+@enduml

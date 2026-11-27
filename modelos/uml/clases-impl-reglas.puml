@@ -1,0 +1,170 @@
+@startuml clases-impl-reglas
+left to right direction
+' Entregable 3 · sección 1.3 · Clases de implementación del módulo Reglas (microkernel ADR-02, ADR-03, ADR-11).
+' Firmas 100 % fieles al código final del repositorio.
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam nodesep 18
+skinparam ranksep 34
+skinparam ArrowColor #333333
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+}
+skinparam package {
+  BackgroundColor #FCFCFC
+  BorderColor #777777
+}
+hide empty members
+set separator none
+
+title Clases de implementación · módulo Reglas: contrato, núcleo, condiciones y plug-ins externos (ADR-11)
+
+package "reglas-api · contrato estable (artefacto propio)" as API {
+  interface ReglaJuego {
+    + {static} VERSION_CONTRATO : int = 1
+    + modalidad() : String
+    + validarCierre(DeclaracionCierre, CartaRegular) : ResultadoValidacion
+    + puntuarRonda(CierreRonda) : Map<Integer, Integer>
+    + partidaTerminada(int) : boolean
+    + permiteRecompra() : boolean
+  }
+  abstract class ReglaBase <<método plantilla>> {
+    # parametros : ParametrosRegla {readOnly}
+    - evaluador : IHandEvaluator {readOnly}
+    + validarCierre(DeclaracionCierre, CartaRegular) : ResultadoValidacion {leaf}
+    # tipoDeCierre(EvaluacionDeclaracion) : TipoCierre
+  }
+  interface ProveedorRegla <<SPI>> {
+    + modalidad() : String
+    + versionContrato() : int
+    + crear(ParametrosRegla, IHandEvaluator) : ReglaJuego
+  }
+  interface IGameRuleResolver {
+    + resolver(String, ParametrosRegla) : ReglaJuego
+    + modalidadesRegistradas() : Set<String>
+  }
+  interface IHandEvaluator {
+    + evaluar(DeclaracionCierre, CartaRegular) : EvaluacionDeclaracion
+  }
+  interface IClaimValidation {
+    + esValido(CodigoCondicion, List<Carta>, CartaRegular) : boolean
+  }
+  interface ITieBreak {
+    + desempatar(CodigoCondicion, Map<Integer, List<Carta>>) : int
+  }
+  interface IConditionAward {
+    + adjudicar(UUID, int, CodigoCondicion, int) : Set<CodigoCondicion>
+    + tokensPorPosicion(UUID, int) : Map<Integer, Integer>
+    + adjudicadasEnRonda(UUID, int) : Map<CodigoCondicion, Integer>
+    + reiniciarRonda(UUID, int) : void
+  }
+}
+
+package "reglas.nucleo · core system (plataforma-cartas)" as NUC {
+  class GameRuleResolver <<registro · URLClassLoader>> {
+    - proveedores : Map<String, ProveedorRegla>
+    - evaluador : IHandEvaluator
+    + resolver(String, ParametrosRegla) : ReglaJuego
+    + modalidadesRegistradas() : Set<String>
+    + {static} calcularSha256(Path) : String
+  }
+  class HandEvaluator {
+    - {static} CARTAS_EN_MANO : int = 10
+    - {static} MAX_SUELTAS : int = 2
+    + evaluar(DeclaracionCierre, CartaRegular) : EvaluacionDeclaracion
+    - esValida(Agrupacion, ClasificadorComodines) : boolean
+    - esEmpintado(List<Carta>, ClasificadorComodines) : boolean
+  }
+  class ValidadorAgrupaciones {
+    + esAgrupacionValida(List<Carta>, CartaRegular, boolean) : boolean
+    + esEscaleraNatural(List<Carta>, CartaRegular) : boolean
+  }
+  class ValidadorGrupoMismoValor <<de paquete>> {
+    - {static} MAX_NATURALES : int = 8
+    ~ esValido(List<Carta>, ClasificadorComodines) : boolean
+  }
+  class ValidadorEscalera <<de paquete>> {
+    - {static} CICLO : int = 13
+    ~ esValido(List<Carta>, ClasificadorComodines) : boolean
+    - arcoMinimo(List<CartaRegular>) : int
+  }
+  class ClasificadorComodines <<de paquete>> {
+    - retrato : CartaRegular
+    - gemelaComoComodin : boolean
+    ~ esComodin(Carta) : boolean
+  }
+}
+
+package "reglas.condiciones (plataforma-cartas)" as COND {
+  class ConditionClaimValidator {
+    - reglas : EnumMap<CodigoCondicion, BiPredicate<…>>
+    + esValido(CodigoCondicion, List<Carta>, CartaRegular) : boolean
+  }
+  class ConditionTieBreaker {
+    + desempatar(CodigoCondicion, Map<Integer, List<Carta>>) : int
+  }
+  class ConditionAward {
+    - {static} MAX_TOKENS_POR_RONDA : int = 20
+    + adjudicar(UUID, int, CodigoCondicion, int) : Set<CodigoCondicion>
+    + tokensPorPosicion(UUID, int) : Map<Integer, Integer>
+  }
+}
+
+package "reglas-plugin-clasica (JAR externo plugins/)" as PCL {
+  class ProveedorReglaClasica {
+    + crear(ParametrosRegla, IHandEvaluator) : ReglaJuego
+  }
+  class ReglaClasicaCuartaTerna <<de paquete>> {
+    ~ {static} MODALIDAD : String = "NORMAL"
+    + puntuarRonda(CierreRonda) : Map<Integer, Integer>
+    + partidaTerminada(int) : boolean
+  }
+}
+
+package "reglas-plugin-apuntado (JAR externo plugins/)" as PAP {
+  class ProveedorReglaApuntado {
+    + crear(ParametrosRegla, IHandEvaluator) : ReglaJuego
+  }
+  class ReglaApuntado <<de paquete>> {
+    ~ {static} MODALIDAD : String = "APUNTADO"
+    + puntuarRonda(CierreRonda) : Map<Integer, Integer>
+    - puntosDelGanador(CierreRonda) : int
+    + partidaTerminada(int) : boolean
+    ~ limitePuntos() : int
+  }
+}
+
+ReglaBase ..|> ReglaJuego
+ReglaBase --> "1" IHandEvaluator
+ReglaClasicaCuartaTerna --|> ReglaBase
+ReglaApuntado --|> ReglaBase
+ProveedorReglaClasica ..|> ProveedorRegla
+ProveedorReglaApuntado ..|> ProveedorRegla
+ProveedorReglaClasica ..> ReglaClasicaCuartaTerna : «create»
+ProveedorReglaApuntado ..> ReglaApuntado : «create»
+
+GameRuleResolver ..|> IGameRuleResolver
+GameRuleResolver o--> "0..*" ProveedorRegla : URLClassLoader + SPI
+HandEvaluator ..|> IHandEvaluator
+HandEvaluator *--> ValidadorGrupoMismoValor
+HandEvaluator *--> ValidadorEscalera
+HandEvaluator ..> ClasificadorComodines : «create»
+ValidadorAgrupaciones *--> ValidadorGrupoMismoValor
+ValidadorAgrupaciones *--> ValidadorEscalera
+ValidadorGrupoMismoValor ..> ClasificadorComodines
+ValidadorEscalera ..> ClasificadorComodines
+
+ConditionClaimValidator ..|> IClaimValidation
+ConditionClaimValidator *--> ValidadorAgrupaciones
+ConditionTieBreaker ..|> ITieBreak
+ConditionAward ..|> IConditionAward
+
+legend bottom
+  100 % implementado y verificado (GOV-03 CC ≤ 10, GOV-04 aislamiento del microkernel, ADR-11 JAR externos con SHA-256).
+  Visibilidad: + pública, # protegida, ~ de paquete, − privada. En los plug-ins solo el proveedor es público.
+endlegend
+@enduml

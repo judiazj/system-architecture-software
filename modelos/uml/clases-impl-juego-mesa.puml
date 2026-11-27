@@ -1,0 +1,189 @@
+@startuml clases-impl-juego-mesa
+' Entregable 3 · sección 1.3 · Clases de implementación de los módulos Web, Juego, Mesa y Transversal.
+' Firmas 100 % fieles al código final del MVP en plataforma-cartas.
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam nodesep 18
+skinparam ranksep 34
+skinparam ArrowColor #333333
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+}
+skinparam class<<nube>> {
+  BackgroundColor #EDEDED
+  BorderColor #888888
+  BorderStyle dashed
+}
+skinparam package {
+  BackgroundColor #FCFCFC
+  BorderColor #777777
+}
+hide empty members
+set separator none
+left to right direction
+
+title Clases de implementación · módulos Web, Juego, Mesa y Transversal (puertos api, aplicación, dominio e infra)
+
+package "web · adaptadores REST v1, STOMP y OpenAPI 3" {
+  class MesaController {
+    - tableSetup : ITableSetup
+    - seatAdmission : ISeatAdmission
+    - seatRevocation : ISeatRevocation
+    + listarTiposMesa() : List<TipoMesaVista>
+    + crearPartida(CrearPartidaRequest) : PartidaVista
+    + unirseAAsiento(UUID, UnirsePartidaRequest)
+    + abandonarMesa(UUID, int)
+  }
+  class JuegoController {
+    - comandos : ITableCommands
+    + iniciarRonda(UUID) : ResultadoComando
+    + vistaPrivada(UUID, int) : VistaPrivadaMesa
+    + robarDelMazo / tomarDescarte / descartar
+    + jalarRetrato / reclamarCondicion / declararCierre
+    + ultimaOportunidad / procesarTimeout / procesarDesconexion
+  }
+  class JuegoStompController {
+    - comandos : ITableCommands
+    + @MessageMapping("/mesas/{id}/robar|descartar|cierre|ultima-oportunidad")
+  }
+  class BilleteraController {
+    - saldos : IConsultaSaldo
+    - recargas : ITopUp
+  }
+  class PuntuacionController {
+    - standing : IStanding
+    - rebuy : IRebuy
+  }
+  class ReglasController {
+    - resolver : IGameRuleResolver
+    + modalidades() / validarCierre(dry-run)
+  }
+  class GlobalExceptionHandler <<RestControllerAdvice>>
+  class OpenApiConfig <<Swagger>>
+}
+
+package "juego · núcleo del turno" {
+  interface ITableCommands <<api>> {
+    + iniciarRonda(UUID) : ResultadoComando
+    + robarDelMazo / tomarDescarte / descartar
+    + jalarRetrato / reclamarCondicion / declararCierre
+    + ultimaOportunidad / procesarTimeout / procesarDesconexion
+    + vistaPrivada(UUID, int) : Optional<VistaPrivadaMesa>
+  }
+  interface IDeck <<api>> {
+    + prepararMazoBarajado() : MazoPreparado
+    + rebarajarDescartes(List<Carta>) : List<Carta>
+    + sortearPosicionInicial(List<Integer>) : int
+  }
+  interface ITurnClock <<api>> {
+    + iniciarTurno / verificarVencimiento / cancelar
+  }
+  interface IPresence <<api>> {
+    + marcarConectado / marcarDesconectado / estaConectado
+  }
+  class TurnOrchestrator {
+    + declararCierre(UUID, int, long, DeclaracionCierre) : ResultadoComando
+  }
+  class FinalizadorRonda <<de paquete>> {
+    ~ ejecutarCierreCompleto(EstadoMesa) : void
+  }
+  class DeckManagement {
+    - generadorSeguro : SecureRandom
+    + prepararMazoBarajado() : MazoPreparado
+    + {static} calcularCompromisoSha256(List<Carta>, String) : String
+  }
+  class TurnTimer
+  class PlayerPresence
+  class EstadoMesa {
+    + esTurnoVigente(int, long) : boolean
+    + manoContieneTodas(int, List<Carta>) : boolean
+    + abrirUltimaOportunidad / avanzarAlSiguienteTurno
+  }
+  interface RepositorioEstadoMesa <<dominio>>
+  class EstadoMesaEnMemoria <<infra>>
+  class EstadoMesaValkey <<nube>> {
+    lease TTL 5 s + fencing token
+  }
+}
+
+package "mesa · catálogo y admisión" {
+  interface ITableSetup <<api>>
+  interface ISeatAdmission <<api>>
+  interface ISeatRevocation <<api>>
+  class TableSetup
+  class SeatAdmission
+  class SeatRevocation {
+    + alDetectarSolvenciaInsuficiente(SolvenciaInsuficiente)
+  }
+  class TipoMesa <<record>> {
+    + colchon() : BigDecimal
+  }
+  class Partida
+  interface RepositorioTiposMesa <<dominio>>
+  interface RepositorioPartidas <<dominio>>
+  class RepositorioTiposMesaCatalogo <<infra>>
+  class RepositorioPartidasEnMemoria <<infra>>
+}
+
+package "transversal · eventos, DLQ, diario y difusión" {
+  interface IDomainEventPublisher
+  class PublicadorEventosSpring
+  class ClasificadorErroresSql {
+    + clasificar(String, boolean) : CategoriaErrorSql
+    + esperaParaIntento(int) : Duration
+    + debeEnviarADlq(CategoriaErrorSql, int) : boolean
+  }
+  interface EventoDominio <<sealed>> {
+    + idPartida() : UUID
+  }
+  interface IGameJournal
+  class GameJournal
+  interface ITableBroadcast
+  class TableEventBroadcaster
+}
+
+JuegoController --> ITableCommands
+JuegoStompController --> ITableCommands
+MesaController --> ITableSetup
+MesaController --> ISeatAdmission
+MesaController --> ISeatRevocation
+
+TurnOrchestrator ..|> ITableCommands
+TurnOrchestrator --> RepositorioEstadoMesa
+TurnOrchestrator --> IDeck
+TurnOrchestrator --> ITurnClock
+TurnOrchestrator --> IPresence
+TurnOrchestrator --> FinalizadorRonda
+TurnOrchestrator --> IGameJournal
+TurnOrchestrator --> ITableBroadcast
+TurnOrchestrator --> IDomainEventPublisher
+DeckManagement ..|> IDeck
+TurnTimer ..|> ITurnClock
+PlayerPresence ..|> IPresence
+EstadoMesaEnMemoria ..|> RepositorioEstadoMesa
+EstadoMesaValkey ..|> RepositorioEstadoMesa
+
+TableSetup ..|> ITableSetup
+SeatAdmission ..|> ISeatAdmission
+SeatRevocation ..|> ISeatRevocation
+RepositorioTiposMesaCatalogo ..|> RepositorioTiposMesa
+RepositorioPartidasEnMemoria ..|> RepositorioPartidas
+TableSetup --> RepositorioTiposMesa
+TableSetup --> RepositorioPartidas
+SeatAdmission --> RepositorioTiposMesa
+SeatAdmission --> RepositorioPartidas
+
+PublicadorEventosSpring ..|> IDomainEventPublisher
+GameJournal ..|> IGameJournal
+TableEventBroadcaster ..|> ITableBroadcast
+IDomainEventPublisher ..> EventoDominio
+
+legend bottom
+  Blanco: implementado y verificado en plataforma-cartas (51+ pruebas + ArchUnit GOV-01..07 + PMD CC ≤ 10).
+  Gris discontinuo «nube»: adaptador distribuido Valkey 8 proyectado para despliegue multirréplica (ADR-06).
+endlegend
+@enduml

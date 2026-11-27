@@ -1,0 +1,72 @@
+@startuml quanta-100k
+' Entregable 3 · sección 5.3 · Topología objetivo para 100.000 jugadores concurrentes y sus quanta arquitectónicos.
+' Es trabajo futuro (no forma parte del MVP). Billetera es el primer módulo que se extrae (Entregable 1, trade-offs).
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam nodesep 28
+skinparam ranksep 45
+skinparam ArrowColor #333333
+skinparam ArrowFontSize 11
+skinparam node {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+}
+skinparam database {
+  BackgroundColor #F3F6FB
+  BorderColor #1F3864
+}
+skinparam queue {
+  BackgroundColor #F3F6FB
+  BorderColor #1F3864
+}
+skinparam rectangle {
+  BackgroundColor #FCFCFC
+  BorderColor #1F3864
+  FontStyle bold
+}
+
+title Escenario de 100.000 jugadores: cuatro quanta arquitectónicos y acoplamiento asíncrono entre ellos
+
+actor "100.000 jugadores\n(≈ 16.700 mesas)" as J
+node "CDN + balanceador global\n(cliente Next.js estático)" as CDN
+
+rectangle "Quantum 1 · Partida en tiempo real (mesa, juego, reglas, puntuación)" as Q1 {
+  node "Gateways WebSocket / STOMP\n(conexiones; sin lógica de juego)" as GW
+  node "Réplicas del monolito de juego\nshard = hash(id_partida)\nnodo dueño por mesa" as JG
+  database "Valkey Cluster\nleases · instantáneas · Pub/Sub" as VKC
+  database "PostgreSQL de juego\nparticionado por partida\n(+ outbox)" as PGJ
+}
+
+rectangle "Quantum 2 · Billetera (libro de doble partida)" as Q2 {
+  node "Servicio Billetera\n(liquidación idempotente)" as BIL
+  database "PostgreSQL ledger\nprimario + réplica síncrona" as PGB
+}
+
+rectangle "Quantum 3 · Identidad" as Q3 {
+  node "Keycloak en clúster\n(OIDC)" as KC
+}
+
+rectangle "Quantum 4 · Auditoría y analítica" as Q4 {
+  node "Consumidor del diario\n(reconstrucción y repeticiones)" as AUD
+  database "Almacén de eventos\n(particionado por fecha)" as EVS
+}
+
+queue "RabbitMQ\n(relay del outbox)" as MQ
+
+J --> CDN
+CDN --> GW : WSS · STOMP
+GW --> JG : enruta al dueño\nde la mesa
+JG --> VKC : RESP
+JG --> PGJ : JDBC (ACID local)
+PGJ --> MQ : outbox → RondaCerrada,\nJugadorAdmitido…
+MQ --> BIL : al menos una vez\n(consumidor idempotente + DLQ)
+BIL --> PGB : JDBC (ACID)
+BIL --> MQ : CondicionesLiquidadas,\nSolvenciaInsuficiente
+MQ --> JG : reacciones
+MQ --> AUD : todos los eventos
+AUD --> EVS
+JG ..> BIL : HTTP síncrono solo al admitir\n(congelar garantía, fuera del turno)
+GW ..> KC : JWKS
+@enduml

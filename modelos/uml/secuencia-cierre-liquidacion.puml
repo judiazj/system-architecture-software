@@ -1,0 +1,179 @@
+' Entregable 3 · sección 1.2 · Flujo crítico de cierre de ronda y liquidación.
+' Un solo archivo fuente con dos diagramas (dos imágenes) para que cada parte sea legible:
+'   secuencia-cierre-1-validacion   declaración, validación por plug-in y confirmación del cierre (T1)
+'   secuencia-cierre-2-liquidacion  liquidación atómica e idempotente (T2) en el orden de 8 pasos
+
+@startuml secuencia-cierre-1-validacion
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 210
+skinparam responseMessageBelowArrow true
+hide footbox
+skinparam sequence {
+  ParticipantBorderColor #1F3864
+  ParticipantBackgroundColor #FFFFFF
+  LifeLineBorderColor #777777
+  GroupBorderColor #1F3864
+  GroupHeaderFontStyle bold
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #777777
+  FontSize 11
+}
+title Cierre de ronda (1/2): declaración, validación por plug-in y confirmación del cierre (T1)
+
+actor "Jugador" as J
+participant "Cliente\nNext.js" as CLI
+participant "MesaController\n«web · STOMP»" as MC
+participant "TurnOrchestrator\n(nodo dueño)" as TO
+participant "GameRule\nResolver" as GRR
+participant "ReglaJuego\n«plug-in»" as RJ
+participant "Hand\nEvaluator" as HE
+database "PostgreSQL 16\n(+ outbox)" as PG
+database "Valkey 8" as VK
+
+J -> CLI : organiza agrupaciones, marca sueltas, elige descarte y uso de la gemela
+CLI -> MC : SEND /app/mesas/{id}/cierre {versionTurno, DeclaracionCierre}
+MC -> TO : declararCierre(idPartida, posicion, versionTurno, declaracion)
+TO -> TO : esTurnoVigente(posicion, versionTurno); cartas ∈ mano
+TO -> GRR : resolver(modalidad, parametros)
+GRR --> TO : ReglaJuego (SPI)
+
+alt modalidad = NORMAL · ReglaClasicaCuartaTerna
+  TO -> RJ : validarCierre(declaracion, retrato)
+  activate RJ
+  RJ -> HE : evaluar(declaracion, retrato)
+  note right of HE
+    1 cuarta + 2 ternas (4+3+3)
+    + descarte de la carta 11.
+    RD-16/17 por agrupación;
+    comodines RD-07/RD-18.
+  end note
+  HE --> RJ : válida, sobrante = 0
+  RJ --> TO : aceptado(PERFECTO, 0) [EMPINTADO si 10 de una pinta]
+  deactivate RJ
+else modalidad = APUNTADO · ReglaApuntado(limite = 101)
+  TO -> RJ : validarCierre(declaracion, retrato)
+  activate RJ
+  RJ -> HE : evaluar(declaracion, retrato)
+  note right of HE
+    3 ternas + 1 suelta;
+    sobrante = Σ sueltas
+    ≤ umbralSobrante (5; con
+    4 equivale a «< 5»).
+  end note
+  HE --> RJ : válida, sobrante = s
+  RJ --> TO : aceptado(TOQUE, s) [PERFECTO si s = 0]
+  deactivate RJ
+end
+
+alt resultado inválido (agrupación o sobrante > umbral)
+  TO --> MC : rechazado(motivo)
+  MC --> CLI : /user/queue/errores
+  CLI --> J : «Tocar»/«Ganar» bloqueado; el turno sigue sin penalización (RD-19)
+else cierre aceptado
+  TO --> CLI : CierreDeclarado vía TableEventBroadcaster (vista privada por asiento); expiran condiciones no reclamadas (RD-23)
+  opt APUNTADO · última oportunidad (RD-22)
+    loop cada rival vivo, en orden de turno, 15 s
+      CLI -> MC : robar y reemplazar una carta | pasar
+      MC -> TO : ultimaOportunidad(…)
+    end
+  end
+  TO -> TO : congelar manos finales (ManoFinal)
+  group T1 · confirmación del cierre (transacción corta)
+    TO -> PG : BEGIN; INSERT juego.cierre; ronda = 'CERRADA'
+    TO -> PG : INSERT event_publication (RondaCerrada)
+    TO -> PG : COMMIT
+  end
+  TO -> VK : instantánea de la mesa (tras el COMMIT)
+  TO --> MC : ok()
+end
+@enduml
+
+@startuml secuencia-cierre-2-liquidacion
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 210
+skinparam responseMessageBelowArrow true
+hide footbox
+skinparam sequence {
+  ParticipantBorderColor #1F3864
+  ParticipantBackgroundColor #FFFFFF
+  LifeLineBorderColor #777777
+  GroupBorderColor #1F3864
+  GroupHeaderFontStyle bold
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #777777
+  FontSize 11
+}
+title Cierre de ronda (2/2): liquidación atómica e idempotente (T2) en el orden de 8 pasos
+
+participant "Outbox\n(Modulith)" as OB
+participant "RoundSettlement\nOrchestrator" as RSO
+participant "Condition\nSettlement" as CS
+participant "Wallet\nLedger" as WL
+participant "Round\nScoring" as RS
+participant "ReglaApuntado\n«plug-in»" as RA
+participant "Tournament\nStanding" as TS
+participant "Solvency\nGuard" as SG
+participant "Pot\nPayout" as PP
+database "PostgreSQL 16" as PG
+
+OB -> RSO : RondaCerrada (al menos una vez)
+group T2 · liquidación de la ronda (una sola transacción ACID)
+  RSO -> PG : BEGIN; SELECT partida FOR UPDATE
+  RSO -> WL : existe("liquidacion:<partida>:<ronda>")
+  alt la clave ya existe (reintento)
+    WL --> RSO : true
+    RSO --> OB : éxito idempotente; publicación completada (ADR-09)
+  else primera ejecución
+    RSO -> CS : calcular(tokensPorPosicion, valorToken)
+    note right of CS
+      Paso 3 · RD-38: diferencia
+      × valor del token por pares;
+      incluye tokens de cierre.
+    end note
+    CS --> RSO : List<Transferencia>
+    RSO -> WL : registrar(LIQUIDACION)
+    WL -> PG : INSERT transaccion_contable (UNIQUE) + líneas
+    alt NORMAL (pasos 4 a 6 no aplican)
+      RSO -> PP : pagar(bolsa − rake 5 %) · RD-39
+      PP -> PG : PAGO_BOLSA; LIBERACION de colchones
+      RSO -> PG : partida = 'FINALIZADA'
+    else APUNTADO · acumulador a 101
+      RSO -> RS : puntuar(…, cierre) · paso 4
+      RS -> RA : puntuarRonda(CierreRonda)
+      RA --> RS : perdedores + Σ sueltas; TOQUE + s, PERFECTO −10, EMPINTADO −25
+      RS -> PG : INSERT resultado_ronda; vida.acumulado += puntos (ADR-10)
+      RS -> TS : eliminados(acumulados, 101) · paso 5
+      TS --> RS : acumulado ≥ 101 (RD-34)
+      RS -> PG : vida.ronda_eliminacion = n
+      RSO -> SG : esSolvente(colchon, valorToken) · paso 6
+      opt colchón < 20 × token y sin recarga (RD-41)
+        RSO -> OB : SolvenciaInsuficiente → SeatRevocation
+      end
+      alt un solo vivo (RD-36) · paso 7
+        RSO -> PP : pagar(bolsa − rake 5 %) · paso 8
+        RSO -> PG : partida = 'FINALIZADA'
+      else dos o más vivos
+        RSO -> OB : JugadorEliminado → recompra (RD-35)
+      end
+    end
+    RSO -> PG : ronda = 'LIQUIDADA'
+    RSO -> OB : CondicionesLiquidadas, PuntajeRondaCalculado
+  end
+  RSO -> PG : COMMIT → trigger diferido Σ líneas = 0
+end
+opt error no transitorio o 5 intentos (ADR-09)
+  OB -> PG : INSERT auditoria.evento_fallido (DLQ); alerta
+end
+@enduml

@@ -1,0 +1,144 @@
+@startuml clases-impl-contrato
+' Entregable 3 · sección 1.3 · Tipos de datos del contrato reglas.api (records y enumeraciones inmutables).
+' Firmas 100 % fieles al módulo Maven reglas-api (ADR-11, GOV-04). Derivas D1 y D2 resueltas.
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam dpi 220
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam nodesep 16
+skinparam ranksep 30
+skinparam ArrowColor #333333
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+}
+skinparam package {
+  BackgroundColor #FCFCFC
+  BorderColor #777777
+}
+hide empty members
+set separator none
+
+title Tipos de datos del contrato reglas-api (inmutables, sin dependencias fuera de java.*)
+
+package "reglas.api (módulo reglas-api)" {
+  class DeclaracionCierre <<record>> {
+    + agrupaciones : List<Agrupacion>
+    + sueltas : List<Carta>
+    + descarte : Carta
+    + gemelaComoComodin : boolean
+    + cartasEnMano() : List<Carta>
+    + todasLasCartas() : List<Carta>
+  }
+  class Agrupacion <<record>> {
+    + tipo : TipoAgrupacion
+    + cartas : List<Carta>
+    + tamano() : int
+  }
+  interface Carta <<sealed>> {
+    + codigo() : String
+    + puntos() : int
+  }
+  class CartaRegular <<record>> {
+    + valor : Valor
+    + palo : Palo
+    + copia : int {1..2}
+    + esGemelaDe(CartaRegular) : boolean
+    + compareTo(CartaRegular) : int
+  }
+  class Joker <<record>> {
+    + numero : int {1..4}
+    + puntos() : int = 0
+  }
+  class CartaCodigo <<utility>> {
+    + {static} desdeCodigo(String) : Carta
+  }
+  enum Valor {
+    DOS(2) … DIEZ(10), J, Q, K, AS (10)
+    - puntos : int
+    + posicionCircular() : int
+  }
+  enum Palo {
+    DIAMANTE(4, ROJO), CORAZON(3, ROJO)
+    PICA(2, NEGRO), TREBOL(1, NEGRO)
+    - jerarquia : int
+    - color : Color
+  }
+  enum Color {
+    ROJO, NEGRO
+  }
+  enum TipoAgrupacion {
+    MISMO_VALOR, ESCALERA
+  }
+  enum FaseCondicion {
+    INICIAL, DESARROLLO, CIERRE
+  }
+  class ParametrosRegla <<record>> {
+    + umbralSobrante : int {0..5}
+    + limitePuntos : Integer {51 | 101 | null}
+  }
+  class EvaluacionDeclaracion <<record>> {
+    + agrupacionesValidas : boolean
+    + puntosSobrantes : int
+    + empintado : boolean
+    + motivo : String
+  }
+  class ResultadoValidacion <<record>> {
+    + valido : boolean
+    + tipoCierre : TipoCierre
+    + puntosSobrantes : int
+    + motivoRechazo : String
+    + {static} aceptado(TipoCierre, int)
+    + {static} rechazado(String)
+  }
+  enum TipoCierre {
+    TOQUE(0, 0), PERFECTO(2, −10)
+    EMPINTADO(3, −25)
+    - tokens : int
+    - ajustePuntos : int
+  }
+  class CierreRonda <<record>> {
+    + posicionGanador : int
+    + tipoCierre : TipoCierre
+    + sobrante : int
+    + perdedores : List<ManoFinal>
+  }
+  class ManoFinal <<record>> {
+    + posicion : int {1..6}
+    + puntosSueltas : int
+  }
+  enum CodigoCondicion {
+    MAYOR, MENOR, PAR_MAYOR, PAR_MENOR
+    AS_DIAMANTE_UNO, AS_DIAMANTE_DOS, RETRATO
+    TERNA_RUSA, CUARTA_CRUZADA
+    CUARTA_RUSA_ROJA, CUARTA_RUSA_NEGRA
+    CUARTA_ESCALERA, CUARTA_NORMAL
+    QUINTA..OCTAVA, NOVENA, DECIMA
+    CIERRE_PERFECTO, CIERRE_EMPINTADO
+    + fase() : FaseCondicion
+    + tokens() : int
+    + admiteComodin() : boolean
+    + nivelJerarquia() : Integer
+  }
+}
+
+DeclaracionCierre o-- "1..*" Agrupacion
+DeclaracionCierre o-- "0..2" Carta : sueltas
+DeclaracionCierre --> "1" Carta : descarte
+Agrupacion o-- "3..10" Carta
+Agrupacion --> TipoAgrupacion
+CartaRegular ..|> Carta
+Joker ..|> Carta
+CartaCodigo ..> Carta
+CartaRegular --> Valor
+CartaRegular --> Palo
+Palo --> Color
+CodigoCondicion --> FaseCondicion
+ResultadoValidacion --> TipoCierre
+CierreRonda --> TipoCierre
+CierreRonda o-- "1..5" ManoFinal
+EvaluacionDeclaracion -[hidden]- ResultadoValidacion
+ParametrosRegla -[hidden]- EvaluacionDeclaracion
+CodigoCondicion -[hidden]- CierreRonda
+@enduml

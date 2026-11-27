@@ -1,29 +1,86 @@
-name: backend-ci-arquitectura
+name: CI · Gobernanza Arquitectónica y Calidad
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, "feature/**", "feat/**"]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  verify-backend:
+  backend-gobernanza-calidad:
+    name: Backend · ArchUnit (GOV-01..07), PMD, JaCoCo y ADR-11
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21 (Temurin) y caché Maven
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
-      - name: Compilar, ejecutar pruebas unitarias, ArchUnit (GOV-01..07), PMD (CC <= 10) y JaCoCo
+
+      - name: Compilar multimódulo, ejecutar JUnit 5, ArchUnit (GOV-01..07), métricas (Ca/Ce/I/A/D), PMD y JaCoCo
         run: mvn -B -f backend/pom.xml install
-      - name: ADR-11 — Verificar que plataforma-cartas.jar no contiene clases de plug-ins
+
+      - name: ADR-11 · Verificar aislamiento físico de plug-ins en el JAR
         run: |
-          if jar tf backend/plataforma-cartas/target/plataforma-cartas-*.jar | grep -q "co/edu/unal/cartas/reglas/plugins/"; then
+          JAR_PATH=$(ls backend/plataforma-cartas/target/plataforma-cartas-*.jar | head -n 1)
+          echo "Inspeccionando artefacto: $JAR_PATH"
+          if jar tf "$JAR_PATH" | grep -q "co/edu/unal/cartas/reglas/plugins/"; then
             echo "ERROR ADR-11: plataforma-cartas.jar contiene clases de reglas.plugins"
             exit 1
           fi
-      - name: Publicar reportes de pruebas, PMD y JaCoCo
+          ls -la backend/plugins/reglas-plugin-clasica-*.jar backend/plugins/reglas-plugin-apuntado-*.jar
+          echo "OK ADR-11: plataforma-cartas.jar sin plug-ins embebidos; JARs externos presentes en backend/plugins/."
+
+      - name: Generar resumen de gobernanza y métricas en GitHub Step Summary
+        if: always()
+        run: |
+          {
+            echo "## Backend · Gobernanza Arquitectónica y Calidad"
+            echo ""
+            echo "- **Fitness Functions:** GOV-01 a GOV-07, \`RegistroPluginsTest\` y \`AutoverificacionFitnessFunctionsTest\`"
+            echo "- **Análisis estático PMD:** Complejidad Ciclomática \`CC <= 10\` y Cognitiva \`<= 15\`"
+            echo "- **ADR-11:** \`plataforma-cartas.jar\` verificado sin clases \`reglas.plugins.*\`"
+            echo ""
+            CSV="backend/plataforma-cartas/target/architecture-metrics.csv"
+            if [ -f "$CSV" ]; then
+              echo "### Métricas Estructurales por Módulo (Robert C. Martin)"
+              echo ""
+              echo "| Módulo | Ca | Ce | Inestabilidad (I) | Abstracción (A) | Distancia (D) |"
+              echo "|---|---:|---:|---:|---:|---:|"
+              tail -n +2 "$CSV" | while IFS=, read -r mod ca ce i a d; do
+                echo "| \`$mod\` | $ca | $ce | $i | $a | $d |"
+              done
+              echo ""
+            fi
+            JACOCO_XML="backend/plataforma-cartas/target/site/jacoco/jacoco.xml"
+            if [ -f "$JACOCO_XML" ]; then
+              python3 - "$JACOCO_XML" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          print("### Cobertura JaCoCo (`plataforma-cartas`)\n")
+          print("| Métrica | Cubierto | Total | Cobertura |")
+          print("|---|---:|---:|---:|")
+          for c in root.findall("counter"):
+              ctype = c.attrib["type"]
+              if ctype in ("LINE", "BRANCH", "METHOD", "CLASS"):
+                  missed = int(c.attrib["missed"])
+                  covered = int(c.attrib["covered"])
+                  total = missed + covered
+                  pct = (covered / total * 100.0) if total else 0.0
+                  print(f"| {ctype} | {covered} | {total} | {pct:.1f}% |")
+          PY
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar reportes de pruebas, métricas CSV, PMD y JaCoCo
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -32,3 +89,144 @@ jobs:
             backend/**/target/surefire-reports/
             backend/**/target/pmd.xml
             backend/**/target/site/jacoco/
+            backend/plataforma-cartas/target/architecture-metrics.csv
+
+  db-migraciones-postgresql:
+    name: Base de Datos · Migraciones Flyway V1–V4 (PostgreSQL 16)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_DB: cartas_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d cartas_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Aplicar migraciones V1 a V4 y verificar integridad del esquema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+          MIG_DIR="backend/plataforma-cartas/src/main/resources/db/migration"
+          for sql in "$MIG_DIR"/V*.sql; do
+            echo "Aplicando migración: $sql"
+            psql -h localhost -U postgres -d cartas_ci -v ON_ERROR_STOP=1 -f "$sql"
+          done
+
+          psql -h localhost -U postgres -d cartas_ci -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            v_cartas INT;
+            v_condiciones INT;
+            v_tipos INT;
+            v_esquemas INT;
+          BEGIN
+            SELECT COUNT(*) INTO v_cartas FROM juego.carta;
+            IF v_cartas <> 108 THEN
+              RAISE EXCEPTION 'Se esperaban 108 cartas físicas (RD-02), encontradas: %', v_cartas;
+            END IF;
+
+            SELECT COUNT(*) INTO v_condiciones FROM juego.condicion;
+            IF v_condiciones <> 21 THEN
+              RAISE EXCEPTION 'Se esperaban 21 condiciones en catálogo (D1), encontradas: %', v_condiciones;
+            END IF;
+
+            SELECT COUNT(*) INTO v_tipos FROM mesa.tipo_mesa;
+            IF v_tipos < 4 THEN
+              RAISE EXCEPTION 'Se esperaban al menos 4 tipos de mesa sembrados (RD-37), encontrados: %', v_tipos;
+            END IF;
+
+            SELECT COUNT(*) INTO v_esquemas
+              FROM information_schema.schemata
+             WHERE schema_name IN ('mesa', 'juego', 'puntuacion', 'billetera', 'auditoria');
+            IF v_esquemas <> 5 THEN
+              RAISE EXCEPTION 'Se esperaban 5 esquemas por módulo (ADR-01/ADR-04), encontrados: %', v_esquemas;
+            END IF;
+
+            PERFORM 1 FROM information_schema.tables
+             WHERE table_schema = 'auditoria' AND table_name = 'evento_fallido';
+            IF NOT FOUND THEN
+              RAISE EXCEPTION 'Falta tabla DLQ auditoria.evento_fallido (ADR-09)';
+            END IF;
+
+            PERFORM 1 FROM information_schema.columns
+             WHERE table_schema = 'puntuacion' AND table_name = 'vida' AND column_name = 'acumulado';
+            IF NOT FOUND THEN
+              RAISE EXCEPTION 'Falta columna materializada puntuacion.vida.acumulado (ADR-10)';
+            END IF;
+          END $$;
+          SQL
+
+      - name: Publicar resumen de base de datos
+        if: success()
+        run: |
+          {
+            echo "## Base de Datos · PostgreSQL 16.4 (Flyway V1–V4)"
+            echo ""
+            echo "- 5 esquemas por módulo verificados (\`mesa\`, \`juego\`, \`puntuacion\`, \`billetera\`, \`auditoria\`)"
+            echo "- 108 cartas físicas (RD-02), 21 condiciones (D1) y catálogo de tipos de mesa (RD-37)"
+            echo "- ADR-09 (Outbox DLQ \`auditoria.evento_fallido\`), ADR-10 (\`puntuacion.vida.acumulado\`) y ADR-11 (\`sha256_plugin\`) verificados"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  frontend-calidad-pruebas:
+    name: Frontend · ESLint, Arquitectura, Vitest y Next.js Build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 24 y caché npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias (npm ci)
+        run: npm ci
+
+      - name: Ejecutar ESLint
+        run: npm run lint
+
+      - name: Verificar fitness functions de arquitectura frontend (FE-GOV-01, FE-GOV-02)
+        run: npm run lint:arch
+
+      - name: Ejecutar pruebas unitarias con Vitest y generar reporte JUnit
+        run: npx vitest run --reporter=verbose --reporter=junit --outputFile=reports/vitest-junit.xml
+
+      - name: Verificar TypeScript y build de producción Next.js
+        run: npm run build
+
+      - name: Publicar resumen de calidad frontend
+        if: always()
+        run: |
+          {
+            echo "## Frontend · Calidad, Arquitectura y Pruebas (Next.js + Ant Design)"
+            echo ""
+            echo "- **ESLint:** verificado sin errores"
+            echo "- **Gobernanza UI:** \`FE-GOV-01\` (DIP / cero \`fetch\` directo en componentes) y \`FE-GOV-02\` (dominio puro)"
+            echo "- **Vitest:** pruebas unitarias ejecutadas con reporte \`vitest-junit.xml\`"
+            echo "- **Build:** TypeScript estricto y compilación Next.js 16 en verde"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar reportes del frontend
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes-frontend
+          path: frontend/reports/

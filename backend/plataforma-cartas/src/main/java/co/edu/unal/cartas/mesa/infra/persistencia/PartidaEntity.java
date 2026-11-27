@@ -36,7 +36,7 @@ public class PartidaEntity {
     @Column(name = "finalizada_en")
     private OffsetDateTime finalizadaEn;
 
-    @Column(name = "compromiso_hash")
+    @Column(name = "compromiso_hash", length = 64, columnDefinition = "char(64)")
     private String compromisoHash;
 
     @Column(name = "sal_revelada")

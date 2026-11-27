@@ -32,7 +32,7 @@ public class ModalidadEntity {
     @Column(name = "max_recargas")
     private Short maxRecargas;
 
-    @Column(name = "sha256_plugin", length = 64)
+    @Column(name = "sha256_plugin", length = 64, columnDefinition = "char(64)")
     private String sha256Plugin;
 
     protected ModalidadEntity() {

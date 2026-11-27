@@ -78,7 +78,7 @@ CREATE OR REPLACE VIEW puntuacion.v_clasificacion AS
 SELECT v.id_partida,
        v.posicion,
        v.numero_vida,
-       v.acumulado,
+       v.acumulado::BIGINT AS acumulado,
        t.limite_puntos,
        (v.acumulado >= t.limite_puntos) AS alcanza_limite,
        v.numero_vida - 1 AS recompras_usadas
